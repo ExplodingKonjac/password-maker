@@ -32,9 +32,9 @@ To render a headless UI review set for normal and minimum window sizes:
 cargo run --example ui_preview -- /tmp/password-maker-ui
 ```
 
-The first launch asks for a hyper password. After unlocking, use **Generate**
-for deterministic passwords, **Vault** to save keyword entries, and **Settings**
-for auto-lock, encrypted backups, and password rotation.
+The first launch asks for a hyper password. After unlocking, use **Workspace**
+to generate deterministic passwords in real time and manage saved vault entries,
+and **Settings** for auto-lock, encrypted backups, and password rotation.
 
 Generated passwords are copied to the system clipboard only after an explicit
 action. Password Maker clears a copied value after 30 seconds when the clipboard

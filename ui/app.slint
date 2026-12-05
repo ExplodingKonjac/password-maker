@@ -1,8 +1,57 @@
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
 export struct EntryView {
     id: string,
     label: string,
     updated: string,
+    length: int,
+    options-summary: string,
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    callback clicked;
+    min-height: 36px;
+    border-radius: 7px;
+    border-width: 1px;
+    background: !root.enabled
+        ? #f1f5f9
+        : root.primary
+            ? (touch-area.pressed ? #3730a3 : touch-area.has-hover ? #4338ca : #4f46e5)
+            : (touch-area.pressed ? #e2e8f0 : touch-area.has-hover ? #f1f5f9 : #ffffff);
+    border-color: !root.enabled
+        ? #e2e8f0
+        : root.primary
+            ? (touch-area.pressed ? #3730a3 : #4f46e5)
+            : (touch-area.has-hover ? #cbd5e1 : #dbe2ea);
+    accessible-role: button;
+    accessible-label: root.text;
+    touch-area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 500;
+            color: !root.enabled
+                ? #94a3b8
+                : root.primary ? #ffffff : #1c2430;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    animate background, border-color { duration: 120ms; easing: ease-out; }
 }
 
 component SetupView inherits Rectangle {
@@ -40,8 +89,9 @@ component SetupView inherits Rectangle {
             accessible-label: "Confirm hyper password";
             enabled: !root.busy;
         }
-        Button {
+        ActionButton {
             text: root.busy ? "Creating..." : "Create vault";
+            primary: true;
             enabled: !root.busy;
             clicked => {
                 root.create-vault(password_field.text, confirmation_field.text);
@@ -87,8 +137,9 @@ component LockedView inherits Rectangle {
                 root.unlock(text);
             }
         }
-        Button {
+        ActionButton {
             text: root.busy ? "Unlocking..." : "Unlock";
+            primary: true;
             enabled: !root.busy;
             clicked => {
                 root.unlock(password_field.text);
@@ -102,7 +153,7 @@ component LockedView inherits Rectangle {
     }
 }
 
-component GeneratorPanel inherits Rectangle {
+component WorkspacePanel inherits Rectangle {
     in-out property <string> keyword;
     in-out property <int> password-length: 16;
     in-out property <bool> include-lowercase: true;
@@ -111,177 +162,239 @@ component GeneratorPanel inherits Rectangle {
     in-out property <bool> include-symbols: true;
     in-out property <string> password-value;
     in-out property <bool> password-revealed;
-    in property <bool> busy;
-    callback generate;
-    callback copy;
-    background: transparent;
-    accessible-role: form;
-    accessible-label: "Password generator";
-    VerticalLayout {
-        spacing: 16px;
-        Rectangle {
-            background: #ffffff;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: #dbe2ea;
-            VerticalLayout {
-                padding: 24px;
-                spacing: 16px;
-                Text {
-                    text: "Keyword string";
-                    font-weight: 600;
-                    color: #1c2430;
-                }
-                LineEdit {
-                    text <=> root.keyword;
-                    placeholder-text: "Use a memorable keyword";
-                    accessible-label: "Keyword string";
-                    enabled: !root.busy;
-                }
-                VerticalLayout {
-                    spacing: 10px;
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Text {
-                            text: "Length";
-                            vertical-alignment: center;
-                            color: #526071;
-                        }
-                        SpinBox {
-                            value <=> root.password-length;
-                            minimum: 8;
-                            maximum: 128;
-                            accessible-label: "Password length";
-                            enabled: !root.busy;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        CheckBox {
-                            text: "Lowercase";
-                            checked <=> root.include-lowercase;
-                            accessible-label: "Include lowercase letters";
-                            enabled: !root.busy;
-                        }
-                        CheckBox {
-                            text: "Uppercase";
-                            checked <=> root.include-uppercase;
-                            accessible-label: "Include uppercase letters";
-                            enabled: !root.busy;
-                        }
-                        CheckBox {
-                            text: "Numbers";
-                            checked <=> root.include-numbers;
-                            accessible-label: "Include numbers";
-                            enabled: !root.busy;
-                        }
-                        CheckBox {
-                            text: "Symbols";
-                            checked <=> root.include-symbols;
-                            accessible-label: "Include symbols";
-                            enabled: !root.busy;
-                        }
-                    }
-                }
-                Button {
-                    text: root.busy ? "Generating..." : "Generate password";
-                    accessible-label: "Generate password";
-                    enabled: !root.busy;
-                    clicked => {
-                        root.generate();
-                    }
-                }
-            }
-        }
-        Rectangle {
-            background: #ffffff;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: #dbe2ea;
-            VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                Text {
-                    text: "Generated password";
-                    font-weight: 600;
-                    color: #1c2430;
-                }
-                Text {
-                    text: root.password-revealed ? root.password-value : "••••••••••••••••";
-                    font-size: 24px;
-                    color: #1c2430;
-                    accessible-label: "Generated password";
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    Button {
-                        text: root.password-revealed ? "Hide" : "Reveal";
-                        clicked => {
-                            root.password-revealed = !root.password-revealed;
-                        }
-                    }
-                    Button {
-                        text: "Copy";
-                        accessible-label: "Copy generated password";
-                        enabled: !root.password-value.is-empty;
-                        clicked => {
-                            root.copy();
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-component VaultPanel inherits Rectangle {
+    in property <string> preview-error;
     in-out property <[EntryView]> entries;
     in-out property <string> search;
     in-out property <string> entry-label;
     in-out property <string> editor-id;
-    in-out property <string> keyword;
-    in-out property <int> password-length: 16;
-    in-out property <bool> include-lowercase: true;
-    in-out property <bool> include-uppercase: true;
-    in-out property <bool> include-numbers: true;
-    in-out property <bool> include-symbols: true;
+    in property <bool> busy;
+    callback preview-changed;
+    callback copy;
     callback search-changed;
     callback save-entry;
+    callback cancel-edit;
     callback copy-entry(id: string);
     callback edit-entry(id: string);
     callback delete-entry(id: string);
     background: transparent;
     accessible-role: region;
-    accessible-label: "Saved password entries";
+    accessible-label: "Password workspace";
     VerticalLayout {
-        spacing: 16px;
+        spacing: 18px;
         Rectangle {
             background: #ffffff;
             border-radius: 12px;
             border-width: 1px;
-            border-color: #dbe2ea;
+            border-color: root.editor-id.is-empty ? #dbe2ea : #a5b4fc;
+            accessible-role: form;
+            accessible-label: root.editor-id.is-empty ? "Generate and save password" : "Edit saved entry";
             VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                Text {
-                    text: root.editor-id.is-empty ? "Save a keyword" : "Edit keyword";
-                    font-weight: 600;
-                    color: #1c2430;
+                padding: 20px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.editor-id.is-empty ? "Generate password" : "Edit entry";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #1c2430;
+                        vertical-alignment: center;
+                    }
+                    if !root.editor-id.is-empty: Rectangle {
+                        background: #e0e7ff;
+                        border-radius: 6px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 3px;
+                            padding-bottom: 3px;
+                            Text {
+                                text: "Editing";
+                                color: #3730a3;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    ActionButton {
+                        text: root.editor-id.is-empty ? "Clear" : "Cancel";
+                        accessible-label: root.editor-id.is-empty ? "Clear generator form" : "Cancel editing entry";
+                        enabled: !root.busy && (
+                            !root.editor-id.is-empty
+                            || !root.keyword.is-empty
+                            || !root.entry-label.is-empty
+                            || root.password-length != 16
+                            || !root.include-lowercase
+                            || !root.include-uppercase
+                            || !root.include-numbers
+                            || !root.include-symbols
+                        );
+                        clicked => {
+                            root.cancel-edit();
+                        }
+                    }
                 }
-                LineEdit {
-                    text <=> root.entry-label;
-                    placeholder-text: "Label, for example: Email";
-                    accessible-label: "Entry label";
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: "Keyword";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: #526071;
+                        }
+                        LineEdit {
+                            text <=> root.keyword;
+                            placeholder-text: "Use a memorable keyword";
+                            accessible-label: "Keyword string";
+                            enabled: !root.busy;
+                            edited(_) => {
+                                root.preview-changed();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: "Vault label";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: #526071;
+                        }
+                        LineEdit {
+                            text <=> root.entry-label;
+                            placeholder-text: "Label to save, e.g. Email";
+                            accessible-label: "Entry label";
+                            enabled: !root.busy;
+                        }
+                    }
                 }
-                LineEdit {
-                    text <=> root.keyword;
-                    placeholder-text: "Keyword string";
-                    accessible-label: "Entry keyword";
+                HorizontalLayout {
+                    spacing: 14px;
+                    Text {
+                        text: "Length";
+                        font-size: 13px;
+                        color: #526071;
+                        vertical-alignment: center;
+                    }
+                    SpinBox {
+                        width: 110px;
+                        value <=> root.password-length;
+                        minimum: 8;
+                        maximum: 128;
+                        accessible-label: "Password length";
+                        enabled: !root.busy;
+                        edited(_) => {
+                            root.preview-changed();
+                        }
+                    }
+                    Rectangle {
+                        width: 4px;
+                    }
+                    CheckBox {
+                        text: "a-z";
+                        checked <=> root.include-lowercase;
+                        accessible-label: "Include lowercase letters";
+                        enabled: !root.busy;
+                        toggled => {
+                            root.preview-changed();
+                        }
+                    }
+                    CheckBox {
+                        text: "A-Z";
+                        checked <=> root.include-uppercase;
+                        accessible-label: "Include uppercase letters";
+                        enabled: !root.busy;
+                        toggled => {
+                            root.preview-changed();
+                        }
+                    }
+                    CheckBox {
+                        text: "0-9";
+                        checked <=> root.include-numbers;
+                        accessible-label: "Include numbers";
+                        enabled: !root.busy;
+                        toggled => {
+                            root.preview-changed();
+                        }
+                    }
+                    CheckBox {
+                        text: "!@#";
+                        checked <=> root.include-symbols;
+                        accessible-label: "Include symbols";
+                        enabled: !root.busy;
+                        toggled => {
+                            root.preview-changed();
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
                 }
-                Button {
-                    text: root.editor-id.is-empty ? "Save entry" : "Update entry";
-                    clicked => {
-                        root.save-entry();
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: 42px;
+                        background: #f7f8fa;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: !root.preview-error.is-empty ? #fca5a5 : #dbe2ea;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            Text {
+                                text: !root.preview-error.is-empty
+                                    ? root.preview-error
+                                    : root.password-value.is-empty
+                                        ? "Enter a keyword to preview password"
+                                        : root.password-revealed
+                                            ? root.password-value
+                                            : "••••••••••••••••";
+                                font-size: !root.preview-error.is-empty || root.password-value.is-empty ? 13px : 18px;
+                                font-weight: !root.preview-error.is-empty || root.password-value.is-empty ? 400 : 600;
+                                color: !root.preview-error.is-empty
+                                    ? #b42318
+                                    : root.password-value.is-empty
+                                        ? #64748b
+                                        : #1c2430;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-label: "Generated password";
+                            }
+                        }
+                    }
+                    ActionButton {
+                        text: root.password-revealed ? "Hide" : "Reveal";
+                        enabled: !root.busy && !root.password-value.is-empty;
+                        clicked => {
+                            root.password-revealed = !root.password-revealed;
+                        }
+                    }
+                    ActionButton {
+                        text: "Copy";
+                        accessible-label: "Copy generated password";
+                        enabled: !root.busy && !root.password-value.is-empty;
+                        clicked => {
+                            root.copy();
+                        }
+                    }
+                    ActionButton {
+                        text: root.editor-id.is-empty ? "Save to vault" : "Update entry";
+                        primary: true;
+                        enabled: !root.busy && !root.keyword.is-empty && !root.entry-label.is-empty && root.preview-error.is-empty;
+                        clicked => {
+                            root.save-entry();
+                        }
                     }
                 }
             }
@@ -291,69 +404,123 @@ component VaultPanel inherits Rectangle {
             border-radius: 12px;
             border-width: 1px;
             border-color: #dbe2ea;
+            accessible-role: region;
+            accessible-label: "Saved password entries";
             VerticalLayout {
-                padding: 24px;
-                spacing: 10px;
-                Text {
-                    text: "Saved entries";
-                    font-weight: 600;
-                    color: #1c2430;
-                }
-                LineEdit {
-                    text <=> root.search;
-                    placeholder-text: "Search labels";
-                    accessible-label: "Search saved entries";
-                    edited(text) => {
-                        root.search-changed();
+                padding: 20px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: "Saved entries (" + root.entries.length + ")";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #1c2430;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    LineEdit {
+                        width: 240px;
+                        text <=> root.search;
+                        placeholder-text: "Search labels";
+                        accessible-label: "Search saved entries";
+                        enabled: !root.busy;
+                        edited(_) => {
+                            root.search-changed();
+                        }
                     }
                 }
                 if root.entries.length == 0: Text {
-                    text: "No saved entries yet.";
-                    color: #526071;
+                    text: root.search.is-empty
+                        ? "No saved entries yet. Enter a keyword and label above to save one."
+                        : "No matching entries.";
+                    color: #64748b;
                 }
                 for entry in root.entries: Rectangle {
-                    height: 78px;
-                    background: #f7f8fa;
+                    min-height: 64px;
+                    background: entry.id == root.editor-id ? #eef2ff : #f7f8fa;
                     border-radius: 8px;
-                    VerticalLayout {
-                        padding: 8px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Text {
-                                text: entry.label;
-                                color: #1c2430;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
+                    border-width: entry.id == root.editor-id ? 1.5px : 1px;
+                    border-color: entry.id == root.editor-id ? #4f46e5 : #e2e8f0;
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                Text {
+                                    text: entry.label;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: #1c2430;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if entry.id == root.editor-id: Rectangle {
+                                    background: #e0e7ff;
+                                    border-radius: 4px;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        padding-top: 2px;
+                                        padding-bottom: 2px;
+                                        Text {
+                                            text: "Editing";
+                                            color: #3730a3;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
                             }
-                            Text {
-                                text: entry.updated;
-                                color: #526071;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 12px;
+                                Text {
+                                    text: entry.options-summary;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    color: #3730a3;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: entry.updated;
+                                    font-size: 12px;
+                                    color: #64748b;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                         HorizontalLayout {
                             spacing: 8px;
-                            Rectangle {
-                                horizontal-stretch: 1;
-                            }
-                            Button {
-                                text: "Edit";
-                                accessible-label: "Edit " + entry.label;
-                                clicked => {
-                                    root.edit-entry(entry.id);
-                                }
-                            }
-                            Button {
+                            alignment: end;
+                            ActionButton {
                                 text: "Copy";
                                 accessible-label: "Copy password for " + entry.label;
+                                enabled: !root.busy;
                                 clicked => {
                                     root.copy-entry(entry.id);
                                 }
                             }
-                            Button {
+                            ActionButton {
+                                text: entry.id == root.editor-id ? "Editing" : "Edit";
+                                accessible-label: "Edit " + entry.label;
+                                enabled: !root.busy && entry.id != root.editor-id;
+                                clicked => {
+                                    root.edit-entry(entry.id);
+                                }
+                            }
+                            ActionButton {
                                 text: "Delete";
                                 accessible-label: "Delete " + entry.label;
+                                enabled: !root.busy;
                                 clicked => {
                                     root.delete-entry(entry.id);
                                 }
@@ -437,8 +604,9 @@ component SettingsPanel inherits Rectangle {
                         width: 240px;
                     }
                 }
-                Button {
+                ActionButton {
                     text: "Save settings";
+                    primary: true;
                     enabled: !root.busy;
                     clicked => {
                         root.save-settings();
@@ -479,22 +647,23 @@ component SettingsPanel inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 12px;
-                    Button {
+                    ActionButton {
                         text: "Export backup";
                         enabled: !root.busy;
                         clicked => {
                             root.export-vault();
                         }
                     }
-                    Button {
+                    ActionButton {
                         text: "Choose backup";
                         enabled: !root.busy;
                         clicked => {
                             root.choose-backup();
                         }
                     }
-                    Button {
+                    ActionButton {
                         text: "Restore";
+                        primary: true;
                         enabled: !root.busy && !root.restore-path.is-empty;
                         clicked => {
                             root.restore-vault();
@@ -537,8 +706,9 @@ component SettingsPanel inherits Rectangle {
                     accessible-label: "Confirm new hyper password";
                     enabled: !root.busy;
                 }
-                Button {
+                ActionButton {
                     text: "Change password";
+                    primary: true;
                     enabled: !root.busy;
                     clicked => { root.change-password(root.current-password, root.new-password, root.confirm-password); }
                 }
@@ -581,12 +751,12 @@ component NavigationRail inherits Rectangle {
     in property <bool> busy;
     callback navigate(destination: string);
     callback lock;
-    width: 190px;
+    width: 180px;
     background: #eef1f5;
     accessible-role: navigation;
     accessible-label: "Primary navigation";
     VerticalLayout {
-        padding: 24px;
+        padding: 20px;
         spacing: 10px;
         Image {
             source: @image-url("assets/password-maker-icon.png");
@@ -603,16 +773,10 @@ component NavigationRail inherits Rectangle {
             height: 20px;
         }
         NavItem {
-            label: "Generate";
-            active: root.current-page == "generator";
+            label: "Workspace";
+            active: root.current-page == "workspace";
             enabled: !root.busy;
-            clicked => { root.navigate("generator"); }
-        }
-        NavItem {
-            label: "Vault";
-            active: root.current-page == "vault";
-            enabled: !root.busy;
-            clicked => { root.navigate("vault"); }
+            clicked => { root.navigate("workspace"); }
         }
         NavItem {
             label: "Settings";
@@ -623,10 +787,10 @@ component NavigationRail inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
         }
-        Button {
+        ActionButton {
             text: "Lock";
             accessible-label: "Lock vault";
-            width: 150px;
+            width: 140px;
             height: 42px;
             enabled: !root.busy;
             clicked => {
@@ -648,6 +812,7 @@ component MainShell inherits Rectangle {
     in-out property <bool> include-symbols;
     in-out property <string> password-value;
     in-out property <bool> password-revealed;
+    in-out property <string> preview-error;
     in-out property <[EntryView]> entries;
     in-out property <string> search;
     in-out property <string> entry-label;
@@ -661,13 +826,14 @@ component MainShell inherits Rectangle {
     in-out property <string> current-password;
     callback navigate(destination: string);
     callback lock;
-    callback generate;
+    callback preview-changed;
     callback copy;
     callback copy-entry(id: string);
     callback edit-entry(id: string);
     callback delete-entry(id: string);
     callback search-changed;
     callback save-entry;
+    callback cancel-edit;
     callback save-settings;
     callback export-vault;
     callback choose-backup;
@@ -693,18 +859,18 @@ component MainShell inherits Rectangle {
                     animate opacity { duration: 160ms; easing: ease-out; }
                     VerticalLayout {
                         alignment: start;
-                        padding: 36px;
-                        spacing: 20px;
+                        padding: 28px;
+                        spacing: 18px;
                         HorizontalLayout {
                             spacing: 16px;
                             Text {
-                                text: root.page == "generator" ? "Generate" : root.page == "vault" ? "Vault" : "Settings";
-                                font-size: 30px;
+                                text: root.page == "settings" ? "Settings" : "Workspace";
+                                font-size: 28px;
                                 font-weight: 700;
                                 color: #1c2430;
                             }
                         }
-                        if root.page == "generator": GeneratorPanel {
+                        if root.page != "settings": WorkspacePanel {
                             keyword <=> root.keyword;
                             password-length <=> root.password-length;
                             include-lowercase <=> root.include-lowercase;
@@ -713,30 +879,26 @@ component MainShell inherits Rectangle {
                             include-symbols <=> root.include-symbols;
                             password-value <=> root.password-value;
                             password-revealed <=> root.password-revealed;
-                            busy <=> root.busy;
-                            generate => {
-                                root.generate();
-                            }
-                            copy => {
-                                root.copy();
-                            }
-                        }
-                        if root.page == "vault": VaultPanel {
+                            preview-error <=> root.preview-error;
                             entries <=> root.entries;
                             search <=> root.search;
                             entry-label <=> root.entry-label;
                             editor-id <=> root.editor-id;
-                            keyword <=> root.keyword;
-                            password-length <=> root.password-length;
-                            include-lowercase <=> root.include-lowercase;
-                            include-uppercase <=> root.include-uppercase;
-                            include-numbers <=> root.include-numbers;
-                            include-symbols <=> root.include-symbols;
+                            busy <=> root.busy;
+                            preview-changed => {
+                                root.preview-changed();
+                            }
+                            copy => {
+                                root.copy();
+                            }
                             search-changed => {
                                 root.search-changed();
                             }
                             save-entry => {
                                 root.save-entry();
+                            }
+                            cancel-edit => {
+                                root.cancel-edit();
                             }
                             copy-entry(id) => {
                                 root.copy-entry(id);
@@ -814,6 +976,7 @@ export component AppWindow inherits Window {
     in-out property <bool> include-symbols: true;
     in-out property <string> password-value;
     in-out property <bool> password-revealed;
+    in-out property <string> preview-error;
     in-out property <[EntryView]> entries;
     in-out property <string> search;
     in-out property <string> entry-label;
@@ -827,7 +990,7 @@ export component AppWindow inherits Window {
     in-out property <string> current-password;
     callback create_vault(password: string, confirmation: string);
     callback unlock_vault(password: string);
-    callback generate_password;
+    callback preview_changed;
     callback copy_password;
     callback copy_entry(id: string);
     callback edit_entry(id: string);
@@ -835,6 +998,7 @@ export component AppWindow inherits Window {
     callback activity;
     callback search_changed;
     callback save_entry;
+    callback cancel_edit;
     callback delete_entry(id: string);
     callback export_vault;
     callback choose_backup;
@@ -869,6 +1033,7 @@ export component AppWindow inherits Window {
         include-symbols <=> root.include-symbols;
         password-value <=> root.password-value;
         password-revealed <=> root.password-revealed;
+        preview-error <=> root.preview-error;
         entries <=> root.entries;
         search <=> root.search;
         entry-label <=> root.entry-label;
@@ -887,8 +1052,8 @@ export component AppWindow inherits Window {
         lock => {
             root.lock_vault();
         }
-        generate => {
-            root.generate_password();
+        preview-changed => {
+            root.preview_changed();
         }
         copy => {
             root.copy_password();
@@ -907,6 +1072,9 @@ export component AppWindow inherits Window {
         }
         save-entry => {
             root.save_entry();
+        }
+        cancel-edit => {
+            root.cancel_edit();
         }
         save-settings => {
             root.save_settings();

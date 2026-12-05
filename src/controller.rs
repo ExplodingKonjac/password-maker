@@ -1,7 +1,7 @@
 use crate::{AppWindow, EntryView};
 use arboard::Clipboard;
 use password_maker::{
-    model::{PasswordOptions, ThemeChoice, VaultSettings},
+    model::{DEFAULT_PASSWORD_LENGTH, PasswordOptions, ThemeChoice, VaultSettings},
     service::{LockPolicy, VaultService},
     storage::VaultStore,
 };
@@ -25,7 +25,7 @@ type Secret = Zeroizing<String>;
 enum Job {
     Create(Secret),
     Unlock(Secret),
-    Generate(Secret, PasswordOptions),
+    Preview(u64, Secret, PasswordOptions),
     CopyEntry(Uuid),
     Edit(Uuid),
     Save(Option<Uuid>, String, Secret, PasswordOptions),
@@ -53,51 +53,62 @@ struct View {
 struct EntryMetadata {
     id: Uuid,
     label: String,
+    options: PasswordOptions,
     updated: i64,
 }
+enum FormReset {
+    All,
+    IfEditing(Uuid),
+    None,
+}
 enum Outcome {
-    View(View, &'static str),
-    Password(Secret, bool),
-    Edit(password_maker::model::VaultEntry),
+    View(View, &'static str, FormReset),
+    Preview(u64, Secret),
+    PreviewError(u64, String),
+    CopiedPassword(Secret),
+    Edit(password_maker::model::VaultEntry, Secret),
     Status(&'static str),
 }
 fn execute(service: &mut VaultService, job: Job) -> Result<Outcome, String> {
     use password_maker::service::ServiceError;
     let result = (|| -> Result<Outcome, ServiceError> {
-        let status = match job {
+        let (status, form_reset) = match job {
             Job::Create(password) => {
                 service.create(password)?;
-                "Vault created."
+                ("Vault created.", FormReset::All)
             }
             Job::Unlock(password) => {
                 service.unlock(password)?;
-                ""
+                ("", FormReset::All)
             }
-            Job::Generate(keyword, options) => {
-                return Ok(Outcome::Password(
-                    service.generate(&keyword, options)?,
-                    false,
-                ));
+            Job::Preview(seq, keyword, options) => {
+                return Ok(match service.generate(&keyword, options) {
+                    Ok(password) => Outcome::Preview(seq, password),
+                    Err(error) => Outcome::PreviewError(seq, error.to_string()),
+                });
             }
             Job::CopyEntry(id) => {
                 let entry = service.entry(id)?;
-                return Ok(Outcome::Password(
+                return Ok(Outcome::CopiedPassword(
                     service.generate(&entry.keyword, entry.options)?,
-                    true,
                 ));
             }
-            Job::Edit(id) => return Ok(Outcome::Edit(service.entry(id)?)),
+            Job::Edit(id) => {
+                let entry = service.entry(id)?;
+                let password = service.generate(&entry.keyword, entry.options)?;
+                return Ok(Outcome::Edit(entry, password));
+            }
             Job::Save(id, label, keyword, options) => {
                 service.save_entry(id, label, keyword, options)?;
-                "Entry saved."
+                ("Entry saved.", FormReset::All)
             }
             Job::Delete(id) => {
                 service.delete_entry(id)?;
-                "Entry deleted."
+                ("Entry deleted.", FormReset::IfEditing(id))
             }
             Job::Settings(settings) => {
                 service.update_settings(settings)?;
-                "Settings saved."
+                ("Settings saved.", FormReset::None)
             }
             Job::Export(path) => {
                 service.export(&path)?;
@@ -105,11 +116,17 @@ fn execute(service: &mut VaultService, job: Job) -> Result<Outcome, String> {
             }
             Job::Restore(path, password, next) => {
                 service.restore(&path, &password, next)?;
-                "Backup restored. The previous vault was saved as an encrypted pre-restore copy."
+                (
+                    "Backup restored. The previous vault was saved as an encrypted pre-restore copy.",
+                    FormReset::All,
+                )
             }
             Job::Rotate(current, next) => {
                 service.change_password(&current, next)?;
-                "Hyper password changed. Generated passwords are unchanged."
+                (
+                    "Hyper password changed. Generated passwords are unchanged.",
+                    FormReset::None,
+                )
             }
             Job::Lock | Job::Exit => {
                 service.lock();
@@ -124,12 +141,14 @@ fn execute(service: &mut VaultService, job: Job) -> Result<Outcome, String> {
                     .map(|e| EntryMetadata {
                         id: e.id,
                         label: e.label.clone(),
+                        options: e.options,
                         updated: e.updated_at,
                     })
                     .collect(),
                 settings: service.settings()?,
             },
             status,
+            form_reset,
         ))
     })();
     result.map_err(|e| e.to_string())
@@ -187,6 +206,7 @@ struct UiState {
     policy: LockPolicy,
     clipboard: ClipboardState,
     unlocked: bool,
+    preview_seq: u64,
 }
 
 pub struct Controller {
@@ -256,6 +276,7 @@ impl Controller {
                 policy: LockPolicy::new(Some(15)),
                 clipboard: ClipboardState::new(),
                 unlocked: false,
+                preview_seq: 0,
             }),
             timer: Timer::default(),
             worker: RefCell::new(Some(worker)),
@@ -264,7 +285,7 @@ impl Controller {
         let weak = Rc::downgrade(&controller);
         controller
             .timer
-            .start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            .start(TimerMode::Repeated, Duration::from_millis(50), move || {
                 if let Some(c) = weak.upgrade() {
                     c.tick();
                 }
@@ -295,6 +316,56 @@ impl Controller {
         }
     }
 
+    fn request_preview(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let seq = {
+            let mut state = self.state.borrow_mut();
+            if !state.unlocked {
+                return;
+            }
+            state.policy.activity();
+            state.preview_seq = state.preview_seq.wrapping_add(1);
+            state.preview_seq
+        };
+        let keyword = window.get_keyword().to_string();
+        if keyword.is_empty() {
+            window.set_password_value("".into());
+            window.set_preview_error("".into());
+            return;
+        }
+        let opts = options(&window);
+        if let Err(error) = opts.validate() {
+            window.set_password_value("".into());
+            window.set_preview_error(error.to_string().into());
+            return;
+        }
+        window.set_preview_error("".into());
+        let _ = self.sender.send(Request {
+            epoch: self.epoch.load(Ordering::SeqCst),
+            job: Job::Preview(seq, Zeroizing::new(keyword), opts),
+        });
+    }
+
+    fn reset_editor(&self, window: &AppWindow) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.preview_seq = state.preview_seq.wrapping_add(1);
+        }
+        window.set_editor_id("".into());
+        window.set_entry_label("".into());
+        window.set_keyword("".into());
+        window.set_password_length(DEFAULT_PASSWORD_LENGTH as i32);
+        window.set_include_lowercase(true);
+        window.set_include_uppercase(true);
+        window.set_include_numbers(true);
+        window.set_include_symbols(true);
+        window.set_password_value("".into());
+        window.set_password_revealed(false);
+        window.set_preview_error("".into());
+    }
+
     fn tick(&self) {
         let Some(window) = self.window.upgrade() else {
             return;
@@ -312,11 +383,29 @@ impl Controller {
             if reply.epoch != self.epoch.load(Ordering::SeqCst) {
                 continue;
             }
-            window.set_busy(false);
             match reply.result {
-                Err(error) => window.set_status(error.into()),
-                Ok(Outcome::Status(status)) => window.set_status(status.into()),
-                Ok(Outcome::View(view, status)) => {
+                Ok(Outcome::Preview(seq, password)) => {
+                    if seq == self.state.borrow().preview_seq {
+                        window.set_password_value(password.as_str().into());
+                        window.set_preview_error("".into());
+                    }
+                }
+                Ok(Outcome::PreviewError(seq, error)) => {
+                    if seq == self.state.borrow().preview_seq {
+                        window.set_password_value("".into());
+                        window.set_preview_error(error.into());
+                    }
+                }
+                Err(error) => {
+                    window.set_busy(false);
+                    window.set_status(error.into());
+                }
+                Ok(Outcome::Status(status)) => {
+                    window.set_busy(false);
+                    window.set_status(status.into());
+                }
+                Ok(Outcome::View(view, status, form_reset)) => {
+                    window.set_busy(false);
                     let settings = view.settings.clone();
                     {
                         let mut state = self.state.borrow_mut();
@@ -339,27 +428,34 @@ impl Controller {
                     });
                     window.set_status(status.into());
                     if window.get_page() == "locked" || window.get_page() == "setup" {
-                        window.set_page("generator".into());
+                        window.set_page("workspace".into());
                     }
                     window.set_restore_path("".into());
                     window.set_backup_password("".into());
                     window.set_new_password("".into());
                     window.set_confirm_password("".into());
                     window.set_current_password("".into());
-                    window.set_editor_id("".into());
-                    window.set_entry_label("".into());
+                    match form_reset {
+                        FormReset::All => self.reset_editor(&window),
+                        FormReset::IfEditing(id) => {
+                            if Uuid::parse_str(window.get_editor_id().as_str()).ok() == Some(id) {
+                                self.reset_editor(&window);
+                            }
+                        }
+                        FormReset::None => {}
+                    }
                     self.refresh_entries();
                 }
-                Ok(Outcome::Password(password, copy)) => {
-                    if copy {
-                        self.copy(password);
-                    } else {
-                        window.set_password_value(password.as_str().into());
-                        window.set_password_revealed(false);
-                        window.set_status("Password generated.".into());
-                    }
+                Ok(Outcome::CopiedPassword(password)) => {
+                    window.set_busy(false);
+                    self.copy(password);
                 }
-                Ok(Outcome::Edit(entry)) => {
+                Ok(Outcome::Edit(entry, password)) => {
+                    window.set_busy(false);
+                    {
+                        let mut state = self.state.borrow_mut();
+                        state.preview_seq = state.preview_seq.wrapping_add(1);
+                    }
                     window.set_editor_id(entry.id.to_string().into());
                     window.set_entry_label(entry.label.as_str().into());
                     window.set_keyword(entry.keyword.as_str().into());
@@ -368,7 +464,10 @@ impl Controller {
                     window.set_include_uppercase(entry.options.uppercase);
                     window.set_include_numbers(entry.options.numbers);
                     window.set_include_symbols(entry.options.symbols);
-                    window.set_page("vault".into());
+                    window.set_password_value(password.as_str().into());
+                    window.set_password_revealed(false);
+                    window.set_preview_error("".into());
+                    window.set_page("workspace".into());
                     window.set_status(
                         "Editing entry. Changing the keyword or options changes its password."
                             .into(),
@@ -394,6 +493,8 @@ impl Controller {
                         .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
                         .unwrap_or_default()
                         .into(),
+                    length: e.options.length as i32,
+                    options_summary: format_options_summary(e.options).into(),
                 })
                 .collect::<Vec<_>>();
             window.set_entries(ModelRc::new(VecModel::from(entries)));
@@ -423,15 +524,12 @@ impl Controller {
         if let Some(window) = self.window.upgrade() {
             window.set_page("locked".into());
             window.set_busy(false);
-            window.set_keyword("".into());
-            window.set_password_value("".into());
-            window.set_password_revealed(false);
-            window.set_entry_label("".into());
-            window.set_editor_id("".into());
+            self.reset_editor(&window);
             window.set_search("".into());
             window.set_backup_password("".into());
             window.set_new_password("".into());
             window.set_confirm_password("".into());
+            window.set_current_password("".into());
             window.set_restore_path("".into());
             window.set_entries(ModelRc::default());
             window.set_status("Vault locked.".into());
@@ -475,14 +573,19 @@ impl Controller {
             }
         });
         let c = Rc::downgrade(self);
-        window.on_generate_password(move || {
+        window.on_preview_changed(move || {
+            if let Some(c) = c.upgrade() {
+                c.request_preview();
+            }
+        });
+        let c = Rc::downgrade(self);
+        window.on_cancel_edit(move || {
             if let Some(c) = c.upgrade()
                 && let Some(w) = c.window.upgrade()
             {
-                c.submit(Job::Generate(
-                    Zeroizing::new(w.get_keyword().to_string()),
-                    options(&w),
-                ));
+                let was_editing = !w.get_editor_id().is_empty();
+                c.reset_editor(&w);
+                w.set_status(if was_editing { "Edit cancelled." } else { "" }.into());
             }
         });
         let c = Rc::downgrade(self);
@@ -694,8 +797,27 @@ fn options(window: &AppWindow) -> PasswordOptions {
     }
 }
 
+fn format_options_summary(options: PasswordOptions) -> String {
+    let mut classes = Vec::with_capacity(4);
+    if options.lowercase {
+        classes.push("a-z");
+    }
+    if options.uppercase {
+        classes.push("A-Z");
+    }
+    if options.numbers {
+        classes.push("0-9");
+    }
+    if options.symbols {
+        classes.push("!@#");
+    }
+    format!("{} chars · {}", options.length, classes.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_lock_invalidates_pending_work() {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -703,5 +825,24 @@ mod tests {
         let pending = epoch.load(Ordering::SeqCst);
         epoch.fetch_add(1, Ordering::SeqCst);
         assert_ne!(pending, epoch.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn options_summary_includes_length_and_enabled_classes() {
+        assert_eq!(
+            format_options_summary(PasswordOptions::default()),
+            "16 chars · a-z A-Z 0-9 !@#"
+        );
+        assert_eq!(
+            format_options_summary(PasswordOptions {
+                length: 24,
+                lowercase: true,
+                uppercase: true,
+                numbers: true,
+                symbols: false,
+                ..PasswordOptions::default()
+            }),
+            "24 chars · a-z A-Z 0-9"
+        );
     }
 }
