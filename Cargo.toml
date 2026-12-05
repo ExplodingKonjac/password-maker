@@ -34,3 +34,37 @@ winresource = "0.1.31"
 proptest = "1.11"
 i-slint-backend-testing = { version = "=1.18.1", features = ["renderer-software"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[package.metadata.deb]
+maintainer = "ExplodingKonjac <wangcj8@foxmail.com>"
+section = "utils"
+license-file = ["LICENSE", "0"]
+# The windowing backend loads these libraries dynamically.
+depends = "$auto, libwayland-client0, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, hicolor-icon-theme"
+recommends = "xdg-desktop-portal, zenity"
+assets = [
+    ["target/release/password-maker", "usr/bin/password-maker", "755"],
+    ["packaging/linux/password-maker.desktop", "usr/share/applications/password-maker.desktop", "644"],
+    ["target/release/password-maker.png", "usr/share/icons/hicolor/256x256/apps/password-maker.png", "644"],
+    ["LICENSE", "usr/share/doc/password-maker/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/password-maker", dest = "/usr/bin/password-maker", mode = "0755" },
+    { source = "packaging/linux/password-maker.desktop", dest = "/usr/share/applications/password-maker.desktop", mode = "0644" },
+    { source = "target/release/password-maker.png", dest = "/usr/share/icons/hicolor/256x256/apps/password-maker.png", mode = "0644" },
+    { source = "LICENSE", dest = "/usr/share/doc/password-maker/LICENSE", mode = "0644" },
+]
+
+[package.metadata.generate-rpm.requires]
+"libwayland-client.so.0()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+hicolor-icon-theme = "*"
+
+[package.metadata.generate-rpm.recommends]
+xdg-desktop-portal = "*"
+zenity = "*"

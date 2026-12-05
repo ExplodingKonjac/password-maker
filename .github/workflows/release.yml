@@ -1,4 +1,4 @@
-name: Release binaries
+name: Release installers
 
 on:
   push:
@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       on_main: ${{ steps.check.outputs.on_main }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -33,59 +34,119 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not point to a commit on main."
           fi
 
+      - name: Verify release version
+        id: version
+        if: steps.check.outputs.on_main == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise SystemExit("Release tags must use vMAJOR.MINOR.PATCH.")
+
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["package"]["version"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match Cargo.toml version {version}.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+          PY
+
   build:
-    name: Build (${{ matrix.platform }})
+    name: Package (${{ matrix.platform }})
     needs: tag_on_main
     if: needs.tag_on_main.outputs.on_main == 'true'
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_VERSION: ${{ needs.tag_on_main.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             platform: linux-x86_64
-            binary: target/release/password-maker
-            asset: password-maker-linux-x86_64
           - os: macos-latest
-            platform: macos
-            binary: target/release/password-maker
-            asset: password-maker-macos
+            platform: macos-arm64
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            platform: macos-x86_64
+            target: x86_64-apple-darwin
           - os: windows-latest
             platform: windows-x86_64
-            binary: target/release/password-maker.exe
-            asset: password-maker-windows-x86_64.exe
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Linux UI dependencies
+      - name: Install Linux build and packaging dependencies
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-xcb-dev
+          sudo apt-get install --yes \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-xcb-dev \
+            dpkg-dev imagemagick liblzma-dev rpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.94.0
+          targets: ${{ matrix.target }}
 
       - name: Build release binary
+        if: runner.os != 'macOS'
         run: cargo build --release --locked
 
-      - name: Stage release binary
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: bash packaging/macos/build-dmg.sh "$RELEASE_VERSION" "$RUST_TARGET"
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+            if (-not (Test-Path $makensis)) {
+              choco install nsis --yes --no-progress
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $makensis "/DVERSION=$env:RELEASE_VERSION" packaging/windows/installer.nsi
+
+      - name: Build Debian and RPM packages
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp "${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+          cargo install cargo-deb --version 3.6.0 --locked
+          cargo install cargo-generate-rpm --version 0.20.0 --locked
 
-      - name: Upload release binary
+          mkdir -p dist
+          convert ui/assets/password-maker-icon.png -resize 256x256 target/release/password-maker.png
+          strip --strip-unneeded target/release/password-maker
+
+          asset="dist/password-maker-${RELEASE_VERSION}-linux-x86_64"
+          cargo deb --no-build --no-strip --locked --output "$asset.deb"
+          cargo generate-rpm --auto-req find-requires --output "$asset.rpm"
+
+      - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}-${{ github.ref_name }}
-          path: dist/${{ matrix.asset }}
+          name: installers-${{ matrix.platform }}
+          path: dist/
           if-no-files-found: error
+          overwrite: true
 
   publish:
     name: Publish GitHub release
@@ -95,12 +156,17 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download release binaries
+      - name: Download installers
         uses: actions/download-artifact@v4
         with:
-          pattern: '*-${{ github.ref_name }}'
+          pattern: installers-*
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        working-directory: dist
+        run: sha256sum -- *.dmg *.exe *.deb *.rpm > SHA256SUMS.txt
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
